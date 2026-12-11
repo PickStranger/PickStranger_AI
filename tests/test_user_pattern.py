@@ -109,6 +109,7 @@ class StoreTest(unittest.TestCase):
         with sqlite3.connect(self.path) as c:
             c.execute("DROP INDEX idx_login_events_user")
             c.execute("ALTER TABLE login_events DROP COLUMN risk_score")
+            c.execute("ALTER TABLE login_events DROP COLUMN reasons")
             c.execute("INSERT INTO login_events (user_id) VALUES ('old')")
         EventStore(self.path)
         s = EventStore(self.path)

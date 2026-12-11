@@ -68,6 +68,7 @@ class RBAServicer(rba_service_pb2_grpc.RBAServiceServicer):
         if request.store_event:
             store_dict = self.mapper.build_store_dict(event)
             store_dict["risk_score"] = score
+            store_dict["reasons"] = ",".join(reasons)
             event_id = self.store.save_event(store_dict) or 0
 
         return rba_service_pb2.PredictResponse(
@@ -83,6 +84,23 @@ class RBAServicer(rba_service_pb2_grpc.RBAServiceServicer):
             request.event_id, request.is_attack, request.is_account_takeover
         )
         return rba_service_pb2.LabelResponse(event_id=request.event_id, labeled=True)
+
+    # ──────────────────────── Login History ─────────────────
+
+    def ListLogins(self, request, context):
+        return rba_service_pb2.ListLoginsResponse(logins=[
+            rba_service_pb2.Login(
+                login_timestamp=e["login_timestamp"],
+                country=e["country"],
+                os_name=e["os_name"],
+                browser_name=e["browser_name"],
+                is_anomaly=e["risk_score"] >= BLOCK_SCORE,
+                risk_score=e["risk_score"],
+                reasons=e["reasons"].split(",") if e["reasons"] else [],
+                confirmed=e["is_attack"] == 0,
+            )
+            for e in self.store.recent_logins(request.user_id)
+        ])
 
     # ──────────────────────── Train ─────────────────────────
 
