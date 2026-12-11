@@ -16,8 +16,8 @@ FEATURES = [
 
 
 def _share(value, past):
-    """과거 로그인 중 같은 값의 비율. 값을 모르면 -1."""
-    return sum(p == value for p in past) / len(past) if value and past else -1.0
+    """과거 로그인 중 같은 값의 비율. 값을 모르면 처음 보는 값으로 의심하지 않는다."""
+    return sum(p == value for p in past) / len(past) if value and value != "unknown" else 1.0
 
 
 def pattern_features(event: dict, history: list[dict]) -> list[float]:
@@ -35,9 +35,9 @@ def pattern_features(event: dict, history: list[dict]) -> list[float]:
         _share(country, [_country(h) for h in history]),
         _share(device, [_device(h) for h in history]),
         *(_share(*get(f)) for f in ("os_name", "browser_name", "device_type", "ip")),
-        float(country == _country(last)),
-        float(device == _device(last)),
-        float(event.get("ip") == last.get("ip")),
+        _share(country, [_country(last)]),
+        _share(device, [_device(last)]),
+        _share(event.get("ip"), [last.get("ip")]),
         *(len(set(v)) / n for v in (map(_country, history), map(_device, history), get("ip")[1])),
         change,
     ]

@@ -2,13 +2,12 @@ import os
 from datetime import datetime
 
 import grpc
-import joblib
 
 from src.api import rba_service_pb2, rba_service_pb2_grpc
-from src.detect.user_pattern import BLOCK_SCORE, score_login
+from src.detect.pattern_model import MODEL_PATH as PATTERN_MODEL_PATH, PatternModel
+from src.detect.user_pattern import BLOCK_SCORE
 from src.prex.oauth_preprocessor import OAuthEventMapper
 from src.store.event_store import EventStore
-from src.train.detector import RBADetector
 from src.train.retrain import RetrainManager
 
 MODEL_PATH = os.getenv("MODEL_PATH", "models/xgboost_v1.json")
@@ -17,9 +16,7 @@ PREPROCESSOR_PATH = os.getenv("PREPROCESSOR_PATH", "models/preprocessor_v1.pkl")
 
 class RBAServicer(rba_service_pb2_grpc.RBAServiceServicer):
     def __init__(self):
-        self.detector = RBADetector(params={"device": "cpu"})
-        self.detector.load_model(MODEL_PATH)
-        self.preprocessor = joblib.load(PREPROCESSOR_PATH)
+        self.pattern = PatternModel()
         self.mapper = OAuthEventMapper()
         self.store = EventStore()
         self.retrain = RetrainManager(
@@ -27,8 +24,8 @@ class RBAServicer(rba_service_pb2_grpc.RBAServiceServicer):
             preprocessor_path=PREPROCESSOR_PATH,
             event_store=self.store,
         )
-        self.active_model = MODEL_PATH
-        print(f"[servicer] model loaded: {MODEL_PATH}")
+        self.active_model = str(PATTERN_MODEL_PATH)
+        print(f"[servicer] model loaded: {self.active_model}")
 
     # ──────────────────────── Health ────────────────────────
 
@@ -36,7 +33,7 @@ class RBAServicer(rba_service_pb2_grpc.RBAServiceServicer):
         return rba_service_pb2.HealthResponse(
             status="ok",
             active_model=self.active_model,
-            model_loaded=self.detector.is_trained if self.detector else False,
+            model_loaded=True,
             labeled_events=self.store.count_labeled() if self.store else 0,
         )
 
@@ -64,14 +61,8 @@ class RBAServicer(rba_service_pb2_grpc.RBAServiceServicer):
             "store_event": request.store_event,
         }
 
-        rba_df = self.mapper.to_rba_dataframe([event])
-        x = self.preprocessor.transform(rba_df)
-        model = self.detector.predict(x)[0]
-
-        # 판정은 사용자별 패턴으로 한다. 모델은 user_id와 IP를 쓰지 않아
-        # 시각만으로 전원을 차단하는 경우가 있어, 비교용 로그만 남긴다.
-        score, reasons = score_login(event, self.store.recent_trusted_logins(request.user_id))
-        print(f"[predict] score={score} reasons={reasons} model_score={model['risk_score']}", flush=True)
+        score, reasons, model_score = self.pattern.score(event, self.store.recent_trusted_logins(request.user_id))
+        print(f"[predict] score={score} reasons={reasons} model_score={model_score:.1f}", flush=True)
 
         event_id = 0
         if request.store_event:
@@ -152,18 +143,5 @@ class RBAServicer(rba_service_pb2_grpc.RBAServiceServicer):
     # ──────────────────────── Model Reload ──────────────────
 
     def ReloadModel(self, request, context):
-        if not request.model_path.endswith(".json"):
-            context.abort(
-                grpc.StatusCode.INVALID_ARGUMENT,
-                "model_path는 .json 파일이어야 합니다.",
-            )
-            return
-        try:
-            self.detector.load_model(request.model_path)
-            self.active_model = request.model_path
-            return rba_service_pb2.ReloadResponse(
-                status="reloaded",
-                active_model=request.model_path,
-            )
-        except Exception as e:
-            context.abort(grpc.StatusCode.INTERNAL, str(e))
+        # 재학습이 만드는 모델은 특징이 달라 판정에 쓸 수 없다. 판정 모델은 eval/evaluate.py로 학습해 배포한다.
+        context.abort(grpc.StatusCode.UNIMPLEMENTED, "판정 모델은 실행 중에 바꿀 수 없습니다.")

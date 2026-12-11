@@ -19,11 +19,11 @@ def test_predict_learns_then_detects(tmp_path, monkeypatch):
 
     for day in range(1, 6):
         r = predict(login_timestamp=f"2026-12-{day:02d}T03:00:00Z")
-        assert (r.is_anomaly, r.risk_score) == (False, 0)
+        assert not r.is_anomaly and r.risk_score < 40
         assert r.event_id > 0
 
     r = predict(os_name="iOS", browser_name="Safari", device_type="mobile")
-    assert not r.is_anomaly and r.risk_score == 40
+    assert not r.is_anomaly and 40 <= r.risk_score < 70
     r = predict(country="US", os_name="Linux")
     assert r.is_anomaly and r.risk_score == 85
     # 같은 공격을 반복해도 평소 패턴으로 학습되지 않는다

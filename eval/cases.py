@@ -4,6 +4,7 @@
 공격: 같은 시각에 공격자가 대신 로그인한 것으로 가정. 공격자가 피해자에 대해 아는 정도에 따라 나눈다.
   random   아무것도 모름: 실제 공격 IP의 국가와 기기를 그대로 사용
   vpn      국가를 앎: 피해자와 같은 국가의 IP, 기기는 공격자의 것
+  lan      피해자와 같은 네트워크(집, 학교 와이파이)에 있음: 기기만 공격자의 것
   targeted 국가와 기기를 앎: 피해자가 가장 자주 쓴 국가와 기기를 흉내 냄
   takeover 데이터셋에 실제 계정 탈취로 기록된 로그인 (가정이 아님)
 
@@ -73,6 +74,7 @@ def load_cases(parquet: str, n_users: int, seed: int = 0):
         same_country = ips.get(country)
 
         kinds = {"normal": real, "random": {**real, **attacker}}
+        kinds["lan"] = {**real, **attacker, "country": past[0]["country"], "ip": past[0]["ip"]}
         if same_country:
             local = {"country": country, "ip": same_country[rng.integers(len(same_country))]}
             kinds["vpn"] = {**real, **attacker, **local}

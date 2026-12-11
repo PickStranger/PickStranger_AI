@@ -18,10 +18,10 @@ from src.detect.user_pattern import BLOCK_SCORE, CHALLENGE_SCORE, score_login
 from src.prex.oauth_preprocessor import OAuthEventMapper
 from src.train.detector import RBADetector
 
-KINDS = ["normal", "random", "vpn", "targeted", "takeover"]
-MODEL_PATH = "models/pattern_v1.json"
-# 정상 로그인 중 2차 인증을 요구하거나 차단하는 비율의 목표. valid 사용자로 기준 점수를 정한다.
-CHALLENGE_RATE, BLOCK_RATE = 0.05, 0.002
+KINDS = ["normal", "random", "vpn", "lan", "targeted", "takeover"]
+MODEL_PATH = "src/detect/pattern_v1.json"
+# 정상 로그인 중 2차 인증을 요구하는 비율의 목표. 현재 규칙(22%)보다 낮으면서 탐지율은 비슷한 값. valid 사용자로 기준 점수를 정한다.
+CHALLENGE_RATE = 0.20
 
 
 def interval(k, n, z=1.96):
@@ -52,14 +52,16 @@ def old_model_scores(events):
 
 def train(x, kinds):
     # targeted는 기기와 국가가 평소와 같아, 넣으면 IP만 바뀐 정상 사용자까지 의심하게 된다.
-    use = np.isin(kinds, ["normal", "random", "vpn"])
+    use = np.isin(kinds, ["normal", "random", "vpn", "lan"])
     x, y = x[use], kinds[use] != "normal"
     model = XGBClassifier(n_estimators=300, max_depth=4, learning_rate=0.05, subsample=0.8, tree_method="hist",
-                          scale_pos_weight=float((~y).sum() / y.sum()), eval_metric="logloss", random_state=0)
+                          scale_pos_weight=float((~y).sum() / y.sum()), eval_metric="logloss", random_state=0,
+                          # 평소와 비슷할수록 위험도가 올라가는 일이 없게 한다.
+                          monotone_constraints=tuple(-1 if "share" in f or "same" in f else 0 for f in FEATURES))
     return model.fit(x, y)
 
 
-def main(parquet, seed=1, n_users=100_000):
+def main(parquet, seed=2, n_users=100_000):
     df = pd.DataFrame(load_cases(parquet, n_users, seed))
     kinds, split = df["kind"].to_numpy(dtype=str), df["split"].to_numpy(dtype=str)
     test = split == "test"
@@ -74,22 +76,21 @@ def main(parquet, seed=1, n_users=100_000):
     model = train(x[split == "train"], kinds[split == "train"])
     score = model.predict_proba(x)[:, 1] * 100
     normal = score[(split == "valid") & (kinds == "normal")]
-    challenge, block = (float(np.quantile(normal, 1 - rate)) for rate in (CHALLENGE_RATE, BLOCK_RATE))
+    challenge = float(np.quantile(normal, 1 - CHALLENGE_RATE))
 
     t = kinds[test]
     report("[2차 인증 이상] 지금 규칙", t, rule[test] >= CHALLENGE_SCORE)
     report("[2차 인증 이상] 규칙 개선: 새 국가, 또는 새 IP에서 온 새 기기", t, (new_country | (new_device & new_ip))[test])
     report("[2차 인증 이상] 규칙 개선: 새 국가, 또는 새 IP에서 온 새 기기 종류", t, (new_country | (new_type & new_ip))[test])
-    report(f"[2차 인증 이상] 새 모델 ({challenge:.1f}점 이상)", t, score[test] > challenge)
+    report(f"[2차 인증 이상] 모델({challenge:.1f}점 이상)과 차단 규칙", t, ((score >= challenge) | (rule >= BLOCK_SCORE))[test])
     report("[차단] 예전 모델", t, old[test] >= 50)
     report("[차단] 지금 규칙", t, rule[test] >= BLOCK_SCORE)
-    report(f"[차단] 새 모델 ({block:.1f}점 이상)", t, score[test] > block)
 
     for name, v in sorted(zip(FEATURES, model.feature_importances_), key=lambda f: -f[1])[:5]:
         print(f"중요도 {name} {v:.2f}")
     model.save_model(MODEL_PATH)
     with open(MODEL_PATH.replace(".json", "_meta.json"), "w") as f:
-        json.dump({"features": FEATURES, "challenge_score": challenge, "block_score": block}, f, indent=2)
+        json.dump({"features": FEATURES, "challenge_score": challenge}, f, indent=2)
 
 
 if __name__ == "__main__":

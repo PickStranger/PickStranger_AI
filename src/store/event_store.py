@@ -76,7 +76,7 @@ class EventStore:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
                 """
-                SELECT country, os_name, browser_name, device_type, login_timestamp
+                SELECT ip, country, os_name, browser_name, device_type, login_timestamp
                 FROM login_events
                 WHERE user_id = ? AND is_success = 1
                   AND (is_attack = 0 OR (is_attack IS NULL AND risk_score < ?))

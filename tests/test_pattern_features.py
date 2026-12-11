@@ -28,4 +28,5 @@ def test_new_country_and_device():
 def test_unknown_country_is_not_new_country():
     # 국가 DB가 없거나 조회에 실패해도 해외 접속으로 보지 않는다.
     f = features(login(country="unknown"), [login()] * 3)
-    assert f["country_share"] == f["country_change_hours"] == -1
+    assert f["country_share"] == f["same_country_as_last"] == 1
+    assert f["country_change_hours"] == -1
