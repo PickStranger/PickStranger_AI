@@ -9,6 +9,5 @@ data/
 .gitignore
 .DS_Store
 **/.DS_Store
-src/plot/
 *.md
 LICENSE

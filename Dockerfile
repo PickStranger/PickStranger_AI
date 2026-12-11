@@ -4,7 +4,7 @@ WORKDIR /app
 COPY requirements-serve.txt .
 RUN pip install --no-cache-dir --prefix=/install -r requirements-serve.txt
 
-RUN pip install --no-cache-dir "grpcio-tools>=1.64.0"
+RUN pip install --no-cache-dir grpcio-tools==1.86.0
 
 COPY src/ src/
 RUN python -m grpc_tools.protoc -I . \
@@ -17,15 +17,12 @@ WORKDIR /app
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     GRPC_PORT=50051 \
-    GRPC_MAX_WORKERS=10 \
-    MODEL_PATH=models/xgboost_v1.json \
-    PREPROCESSOR_PATH=models/preprocessor_v1.pkl
+    GRPC_MAX_WORKERS=10
 
 COPY --from=builder /install /usr/local
 
 COPY --from=builder /app/src/ src/
 COPY serve.py healthcheck.py ./
-COPY models/ models/
 
 EXPOSE 50051
 

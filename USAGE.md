@@ -28,8 +28,6 @@ python serve.py
 | `GRPC_PORT` | `50051` | 포트 |
 | `GRPC_MAX_WORKERS` | `10` | 동시에 처리할 요청 수 |
 
-`MODEL_PATH`와 `PREPROCESSOR_PATH`는 이전 모델의 재학습에만 쓰이며 로그인 판정에는 영향이 없습니다.
-
 ## 로그인 판정: `Predict`
 
 로그인에 성공한 직후 호출합니다.
@@ -121,6 +119,5 @@ stub.Health(pb.HealthRequest())
 ## 테스트
 
 ```bash
-pip install pytest
 python -m pytest
 ```

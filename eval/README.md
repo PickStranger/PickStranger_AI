@@ -15,9 +15,10 @@
 
 | 차단한 비율 | 정상 | 무작위 공격 | 실제 계정 탈취 (45건) |
 |---|---|---|---|
-| 예전 모델 (`models/xgboost_v1.json`) | 7.4% | 62.0% | 0건 |
+| 예전 모델 | 7.4% | 62.0% | 0건 |
 | 규칙 (현재 방식) | 0.2% | 79.4% | 19건 (42%) |
 
+- 예전 모델은 판정에 쓰지 않아 코드에서 삭제했다. 위 값은 삭제하기 전에 잰 것이다.
 - 공격 종류의 정의는 [`cases.py`](cases.py)에 있다. `실제 계정 탈취` 외의 공격은 실제 공격 IP의 로그인으로 만든 가정이다.
 - 현재 방식은 정상 사용자의 2차 인증을 조금 줄이는 대신 공격 탐지율이 조금 낮아졌다. 실제 계정 탈취의 탐지 건수는 같다.
 - 국가와 기기를 모두 맞춘 공격은 어느 방법으로도 찾지 못한다.
@@ -33,7 +34,7 @@
 ## 다시 실행하기
 
 ```bash
-pip install -r requirements.txt duckdb
+pip install -r requirements.txt pandas scikit-learn duckdb
 unzip -p rba-dataset.zip rba-dataset.csv | python eval/prepare.py <폴더>
 python -m eval.evaluate <폴더>/logins.parquet   # 모델도 다시 학습해 저장한다
 ```

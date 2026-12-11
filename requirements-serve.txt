@@ -1,9 +1,6 @@
-# 서빙(gRPC 추론) 전용 의존성 — matplotlib/seaborn/grpcio-tools 제외
-# 학습·플롯용 전체 목록은 requirements.txt 참고
-pandas~=3.0.2
-scikit-learn~=1.8.0
-joblib
-numpy
-xgboost
-grpcio>=1.64.0
-protobuf>=5.0.0
+# 서버 실행에 필요한 것만 둔다. xgboost-cpu는 GPU용 파일을 뺀 xgboost로, 리눅스와 윈도우에만 있다.
+numpy==2.5.5
+xgboost-cpu==3.4.1; sys_platform == "linux"
+xgboost==3.4.1; sys_platform != "linux"
+grpcio==1.86.0
+protobuf==7.37.0
