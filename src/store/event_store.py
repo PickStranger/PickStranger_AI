@@ -3,6 +3,8 @@ import pandas as pd
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from src.detect.user_pattern import CHALLENGE_SCORE
+
 DB_PATH = "data/events.db"
 
 
@@ -40,9 +42,17 @@ class EventStore:
                     is_success          INTEGER DEFAULT 1,
                     is_attack           INTEGER,
                     is_account_takeover INTEGER,
-                    created_at          TEXT DEFAULT (datetime('now'))
+                    created_at          TEXT DEFAULT (datetime('now')),
+                    risk_score          REAL
                 )
             """)
+            # risk_score가 없던 기존 DB. 컨테이너 2개가 동시에 시작할 수 있어 중복 추가는 무시한다.
+            try:
+                conn.execute("ALTER TABLE login_events ADD COLUMN risk_score REAL")
+            except sqlite3.OperationalError as e:
+                if "duplicate column" not in str(e):
+                    raise
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_login_events_user ON login_events (user_id, id)")
 
     def save_event(self, event: dict) -> int:
         cols = [
@@ -50,7 +60,7 @@ class EventStore:
             "os_name", "os_version", "browser_name", "browser_version",
             "device_type", "timezone", "timezone_offset", "webgl_hash",
             "login_timestamp", "hour", "day_of_week", "is_success",
-            "is_attack", "is_account_takeover",
+            "is_attack", "is_account_takeover", "risk_score",
         ]
         values = [event.get(c) for c in cols]
         placeholders = ", ".join(["?"] * len(cols))
@@ -58,6 +68,23 @@ class EventStore:
         with self._conn() as conn:
             cursor = conn.execute(sql, values)
             return cursor.lastrowid
+
+    def recent_trusted_logins(self, user_id: str, limit: int = 100) -> list[dict]:
+        """사용자의 평소 패턴으로 쓸 과거 로그인(최신순). 공격자의 로그인이 '평소'로 학습되지 않도록,
+        정상으로 판정됐거나 본인으로 확인된(is_attack=0) 로그인만 돌려준다."""
+        with self._conn() as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                """
+                SELECT country, os_name, browser_name, device_type, login_timestamp
+                FROM login_events
+                WHERE user_id = ? AND is_success = 1
+                  AND (is_attack = 0 OR (is_attack IS NULL AND risk_score < ?))
+                ORDER BY id DESC LIMIT ?
+                """,
+                (user_id, CHALLENGE_SCORE, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
 
     def update_label(self, event_id: int, is_attack: bool, is_account_takeover: bool = False):
         with self._conn() as conn:

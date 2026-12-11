@@ -5,6 +5,7 @@ import grpc
 import joblib
 
 from src.api import rba_service_pb2, rba_service_pb2_grpc
+from src.detect.user_pattern import BLOCK_SCORE, score_login
 from src.prex.oauth_preprocessor import OAuthEventMapper
 from src.store.event_store import EventStore
 from src.train.detector import RBADetector
@@ -65,16 +66,22 @@ class RBAServicer(rba_service_pb2_grpc.RBAServiceServicer):
 
         rba_df = self.mapper.to_rba_dataframe([event])
         x = self.preprocessor.transform(rba_df)
-        result = self.detector.predict(x)[0]
+        model = self.detector.predict(x)[0]
+
+        # 판정은 사용자별 패턴으로 한다. 모델은 user_id와 IP를 쓰지 않아
+        # 시각만으로 전원을 차단하는 경우가 있어, 비교용 로그만 남긴다.
+        score, reasons = score_login(event, self.store.recent_trusted_logins(request.user_id))
+        print(f"[predict] score={score} reasons={reasons} model_score={model['risk_score']}", flush=True)
 
         event_id = 0
         if request.store_event:
             store_dict = self.mapper.build_store_dict(event)
+            store_dict["risk_score"] = score
             event_id = self.store.save_event(store_dict) or 0
 
         return rba_service_pb2.PredictResponse(
-            is_anomaly=result["is_anomaly"],
-            risk_score=float(result["risk_score"]),
+            is_anomaly=score >= BLOCK_SCORE,
+            risk_score=float(score),
             event_id=event_id,
         )
 
