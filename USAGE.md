@@ -94,6 +94,17 @@ stub.LabelEvent(pb.LabelRequest(event_id=result.event_id, is_attack=False))
 
 공격으로 확인된 로그인은 `is_attack=True`로 기록하면 평소 패턴에서 빠집니다.
 
+## 로그인 기록 조회: `ListLogins`
+
+사용자의 최근 로그인을 최신순으로 최대 10건 돌려줍니다. 차단된 로그인도 포함합니다.
+
+```python
+for login in stub.ListLogins(pb.ListLoginsRequest(user_id="user-1")).logins:
+    print(login.login_timestamp, login.risk_score, list(login.reasons))
+```
+
+`reasons`는 걸린 규칙의 이름입니다. XGBoost 모델만 의심한 로그인은 비어 있습니다.
+
 ## 상태 확인: `Health`
 
 ```python

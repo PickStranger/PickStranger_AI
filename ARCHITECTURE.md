@@ -18,6 +18,8 @@ rev ── gRPC Predict ──▶ RBAServicer (:50051)
                           └─ 4. 응답           is_anomaly, risk_score, event_id
 
 rev ── gRPC LabelEvent ──▶ 2차 인증을 통과한 로그인을 본인으로 기록 → 다음부터 평소 패턴으로 사용
+
+rev ── gRPC ListLogins ──▶ 사용자의 최근 로그인 10건과 점수, 걸린 규칙을 반환
 ```
 
 ## 판정 방식
