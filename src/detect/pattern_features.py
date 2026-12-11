@@ -16,8 +16,8 @@ FEATURES = [
 
 
 def _share(value, past):
-    """과거 로그인 중 같은 값의 비율. 값을 모르면 처음 보는 값으로 의심하지 않는다."""
-    return sum(p == value for p in past) / len(past) if value and value != "unknown" else 1.0
+    """과거 로그인 중 같은 값의 비율. 국가나 IP를 모르면 처음 보는 값으로 의심하지 않는다."""
+    return sum(p == value for p in past) / len(past) if value else 1.0
 
 
 def pattern_features(event: dict, history: list[dict]) -> list[float]:

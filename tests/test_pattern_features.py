@@ -30,3 +30,9 @@ def test_unknown_country_is_not_new_country():
     f = features(login(country="unknown"), [login()] * 3)
     assert f["country_share"] == f["same_country_as_last"] == 1
     assert f["country_change_hours"] == -1
+
+
+def test_usual_unknown_device_is_same_device():
+    unknown = login(os="unknown", browser="unknown", kind="unknown")
+    f = features(unknown, [unknown] * 3)
+    assert f["device_share"] == f["os_share"] == f["browser_share"] == f["type_share"] == f["same_device_as_last"] == 1
