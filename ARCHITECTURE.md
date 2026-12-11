@@ -1,309 +1,107 @@
-# OAuth2 로그인 이상탐지 서비스 — 아키텍처 정리
+# 아키텍처
 
-## 개요
+PickStranger의 이상 로그인 판정 서버입니다. OAuth2 로그인 직후 [rev](https://github.com/PickStranger/reverse-proxy-agent)의 gRPC 요청을 받아, 사용자의 과거 로그인과 비교한 위험 점수를 돌려줍니다.
 
-이 프로젝트는 **2단계 이상탐지** 파이프라인입니다.
-
-1. **1단계 (OAuth2 인증)** — 기존 OAuth2 Provider가 처리
-2. **2단계 (행동 이상탐지)** — OAuth2 성공 직후, 수집된 클라이언트 신호(IP·WebGL·시간대 등)를 XGBoost 모델에 통과시켜 계정 탈취 여부를 판단
-
-실운용 데이터가 쌓이면 날짜 파라미터를 지정해 모델을 주기적으로 **재학습(fine-tune)** 하며 성능을 지속 향상시킵니다.
-
----
-
-## 디렉터리 구조
-
-```
-PickStranger_AI/
-├── main.py                          # 사전학습 파이프라인 (RBA 공개 데이터셋)
-├── serve.py                         # gRPC 서버 실행 진입점
-├── requirements.txt
-├── data/
-│   └── events.db                    # 런타임에 자동 생성되는 SQLite 이벤트 DB
-├── models/
-│   ├── xgboost_v1.json              # 사전학습 완료 모델
-│   ├── preprocessor_v1.pkl          # 사전학습 전처리기 (Scaler + Encoder)
-│   └── xgboost_ft_YYYYMMDD_HHmmss.json  # fine-tune 후 자동 저장되는 버전
-└── src/
-    ├── prex/
-    │   ├── preprocessor.py          # 기존 RBA 전처리기
-    │   └── oauth_preprocessor.py    # OAuth2 + WebGL 신호 → RBA 피처 변환
-    ├── store/
-    │   └── event_store.py           # 로그인 이벤트 SQLite 저장·조회
-    ├── train/
-    │   ├── detector.py              # XGBoost 탐지기 (fine_tune 메서드 포함)
-    │   └── retrain.py               # 날짜 파라미터 기반 백그라운드 재학습
-    └── api/
-        ├── rba_service.proto        # gRPC 서비스 명세 (proto3) ← 스키마 정의 파일
-        ├── rba_service_pb2.py       # protoc 자동 생성 — 메시지 클래스
-        ├── rba_service_pb2_grpc.py  # protoc 자동 생성 — 서비스 스텁
-        └── servicer.py              # gRPC Servicer 구현
-```
-
----
+실행과 호출 방법은 [USAGE.md](USAGE.md), 탐지 성능은 [eval/README.md](eval/README.md)를 참고하세요.
 
 ## 전체 흐름
 
-```
-[클라이언트]
-    │  OAuth2 성공 후 WebGL / 타임존 / IP 등 전송
-    ▼
-[리버스 프록시]  (예: Nginx, Envoy — gRPC 브리지 역할)
-    │  gRPC — RBAService.Predict RPC  (HTTP/2)
-    ▼
-[gRPC 서버 — serve.py, 기본 포트 :50051]
-    │
-    ├─ OAuthEventMapper        ←── 클라이언트 신호를 RBA 피처 컬럼으로 변환
-    ├─ RBAPreprocessor.transform()  ←── Scaler / OrdinalEncoder 적용
-    ├─ RBADetector.predict()   ←── XGBoost 추론
-    │
-    ├─ EventStore.save_event() ←── SQLite에 이벤트 저장 (store_event=true)
-    │
-    └─ 응답: PredictResponse { is_anomaly, risk_score, event_id }
+```text
+rev ── gRPC Predict ──▶ RBAServicer (:50051)
+                          │
+                          ├─ 1. EventStore     이 사용자의 믿을 수 있는 과거 로그인을 최대 100건 조회
+                          ├─ 2. PatternModel   위험 점수 계산
+                          │      ├─ 과거 로그인이 3건 미만 → 허용
+                          │      ├─ 규칙이 70점 이상        → 차단
+                          │      └─ 나머지                 → XGBoost 점수로 2차 인증 여부 결정
+                          ├─ 3. EventStore     이번 로그인과 점수를 저장 (store_event=true)
+                          └─ 4. 응답           is_anomaly, risk_score, event_id
 
-[운영자 / 보안팀]
-    │  공격 확인 후 라벨 부여
-    │  RBAService.LabelEvent RPC
-    ▼
-[EventStore] — is_attack 컬럼 업데이트
-
-[스케줄러 / 운영자]
-    │  RBAService.TriggerTrain RPC
-    ▼
-[RetrainManager]
-    ├─ EventStore에서 라벨링된 이벤트 조회 (날짜 범위 or 최근 N일)
-    ├─ XGBoost warm-start fine-tune (기존 모델 위에 트리 추가)
-    ├─ models/xgboost_ft_{timestamp}.json 저장
-    └─ RBAService.ReloadModel RPC → 서버 재시작 없이 모델 교체
+rev ── gRPC LabelEvent ──▶ 2차 인증을 통과한 로그인을 본인으로 기록 → 다음부터 평소 패턴으로 사용
 ```
 
----
+## 판정 방식
 
-## 수집 피처
+| 점수 | 판정 | 정하는 쪽 |
+|---|---|---|
+| 70 이상 | 차단 (`is_anomaly=true`) | 규칙 |
+| 40 이상 70 미만 | 2차 인증 | XGBoost 모델 |
+| 40 미만 | 허용 | XGBoost 모델 |
 
-| 피처 | 원천 | 설명 |
-|------|------|------|
-| `country` / `region` / `city` | IP 지오로케이션 | 접속 지역 |
-| `asn` | IP 조회 | Autonomous System Number |
-| `os_name` / `os_version` | User-Agent | 운영체제 |
-| `browser_name` / `browser_version` | User-Agent | 브라우저 |
-| `device_type` | User-Agent | Desktop / Mobile / Tablet |
-| `timezone` / `timezone_offset` | 클라이언트 JS | 로컬 시간대 (UTC 오프셋 포함) |
-| `webgl_renderer` / `webgl_vendor` | 클라이언트 JS | GPU 핑거프린트 → SHA-256 해시 |
-| `login_timestamp` | 서버 | 로그인 시각 → `hour`, `day_of_week` 파생 |
-| `is_success` | OAuth2 결과 | 로그인 성공 여부 |
+### 차단 규칙 (`src/detect/user_pattern.py`)
 
-> `webgl_hash`는 `renderer|vendor` 문자열의 SHA-256 앞 16자리로 저장됩니다.
+| 조건 | 점수 |
+|---|---|
+| 처음 보는 국가 | 45 |
+| 처음 보는 기기 (OS, 브라우저, 기기 종류) | 40 |
+| 3시간 안에 다른 국가로 이동 | 30 |
+| 평소와 다른 시간대 (기록 10건 이상부터) | 10 |
 
----
+### XGBoost 모델 (`src/detect/pattern_v1.json`)
 
-## gRPC 서비스 명세
+- **학습 데이터:** [Login Data Set for Risk-Based Authentication](https://doi.org/10.5281/zenodo.6782156) (CC BY 4.0)
+- **크기:** 트리 300개, 깊이 4
+- **입력:** 평소와 얼마나 다른지를 나타내는 값 14개 (`src/detect/pattern_features.py`)
+  - 같은 국가, 기기, OS, 브라우저, 기기 종류, IP로 로그인한 비율
+  - 바로 전 로그인과 국가, 기기, IP가 같은지
+  - 국가, 기기, IP를 얼마나 자주 바꾸는지
+  - 국가가 바뀌었다면 몇 시간 만인지
+  - 과거 로그인 수
 
-서비스 정의 파일: `src/api/rba_service.proto`
+국가나 기기의 이름은 입력으로 쓰지 않습니다. 데이터셋의 값이 인위적으로 바뀌어 있고, 이름을 외운 모델은 사용자와 상관없이 특정 국가나 시각을 차단하게 됩니다. 이전 모델(`models/xgboost_v1.json`)이 이 문제로 판정에서 제외됐습니다.
 
-### `RBAService.Health`
+모델의 기준 점수(`pattern_v1_meta.json`)는 응답에서 40점이 되도록 바꿔서 내보냅니다.
 
-서버 상태, 현재 활성 모델, 라벨링된 이벤트 수를 반환합니다.
+### 평소 패턴으로 쓰는 로그인
 
-**요청** `HealthRequest` — 필드 없음
+공격자의 로그인이 평소 패턴으로 학습되지 않도록, 성공한 로그인 중 다음만 씁니다.
 
-**응답** `HealthResponse`
-```
-status:         "ok"
-active_model:   "models/xgboost_v1.json"
-model_loaded:   true
-labeled_events: 342
-```
+- 위험 점수가 40점 미만이었던 로그인
+- 본인으로 확인된 로그인 (`is_attack=0`)
 
----
+## 사용하는 값
 
-### `RBAService.Predict`
+Predict 요청에는 더 많은 필드가 있지만, 판정에는 아래 값만 씁니다. 나머지는 저장만 합니다.
 
-OAuth2 로그인 직후 호출합니다. 이상 여부와 위험 점수를 반환하고, 선택적으로 이벤트를 DB에 저장합니다.
+| 필드 | 쓰이는 곳 |
+|---|---|
+| `user_id` | 과거 로그인 조회 |
+| `country` | 규칙, 모델 |
+| `os_name`, `browser_name`, `device_type` | 규칙, 모델 |
+| `ip` | 모델 |
+| `login_timestamp` | 규칙, 모델 (국가가 바뀐 간격) |
 
-**요청** `PredictRequest`
-```
-user_id:          "user_abc"
-ip:               "1.2.3.4"
-country:          "KR"
-region:           "Seoul"
-city:             "Seoul"
-asn:              12345
-os_name:          "Windows"
-os_version:       "11"
-browser_name:     "Chrome"
-browser_version:  "120.0"
-device_type:      "Desktop"
-timezone:         "Asia/Seoul"
-timezone_offset:  540
-webgl_renderer:   "ANGLE (NVIDIA RTX 3080 Direct3D11)"
-webgl_vendor:     "Google Inc. (NVIDIA)"
-login_timestamp:  "2025-06-01T10:30:00"
-is_success:       true
-store_event:      true
-```
+값을 모르면(`unknown` 또는 빈 값) 처음 보는 값으로 의심하지 않습니다.
 
-**응답** `PredictResponse`
-```
-is_anomaly:  false
-risk_score:  12.4
-event_id:    101   // 0 = 저장하지 않음
-```
+## 디렉토리 구조
 
----
-
-### `RBAService.LabelEvent`
-
-보안팀이 공격 여부를 확인한 후 라벨을 부여합니다. 이 라벨이 있어야 해당 이벤트가 재학습에 사용됩니다.
-
-**요청** `LabelRequest`
-```
-event_id:            101
-is_attack:           true
-is_account_takeover: false
+```text
+PickStranger_AI/
+├── serve.py                     # gRPC 서버 실행
+├── healthcheck.py               # Docker 상태 확인
+├── src/
+│   ├── api/
+│   │   ├── rba_service.proto    # gRPC 명세
+│   │   └── servicer.py          # RPC 구현
+│   ├── detect/
+│   │   ├── user_pattern.py      # 차단 규칙
+│   │   ├── pattern_features.py  # 모델 입력 계산 (학습과 서버가 함께 사용)
+│   │   ├── pattern_model.py     # 규칙과 모델을 합친 최종 점수
+│   │   ├── pattern_v1.json      # 학습한 모델
+│   │   └── pattern_v1_meta.json # 모델의 입력 목록과 기준 점수
+│   ├── store/event_store.py     # 로그인 기록 (SQLite, data/events.db)
+│   ├── prex/                    # 저장 형식 변환, 이전 모델의 전처리기
+│   └── train/                   # 이전 모델의 학습과 재학습
+├── eval/                        # 모델 학습과 성능 평가
+├── tests/
+├── main.py                      # 이전 모델 학습
+└── models/                      # 이전 모델
 ```
 
-**응답** `LabelResponse`
-```
-event_id: 101
-labeled:  true
-```
+## 현재 쓰지 않는 기능
 
----
+이전 모델용으로 만든 기능이 코드에 남아 있습니다. 로그인 판정에는 영향이 없습니다.
 
-### `RBAService.TriggerTrain`
-
-백그라운드에서 재학습을 시작합니다. `recent_days` 또는 `start_date + end_date` 중 하나를 지정해야 합니다.
-
-**요청 예시 — 최근 30일** `TrainRequest`
-```
-recent_days:     30
-fine_tune_trees: 50
-```
-
-**요청 예시 — 날짜 범위** `TrainRequest`
-```
-start_date:      "2025-01-01T00:00:00"
-end_date:        "2025-06-01T23:59:59"
-fine_tune_trees: 100
-```
-
-**응답** `TrainResponse`
-```
-job_id:  "550e8400-e29b-41d4-a716-446655440000"
-status:  "pending"
-message: "재학습 작업이 백그라운드에서 시작되었습니다."
-```
-
----
-
-### `RBAService.GetTrainStatus`
-
-재학습 작업의 진행 상태를 확인합니다.
-
-**요청** `TrainStatusRequest`
-```
-job_id: "550e8400-e29b-41d4-a716-446655440000"
-```
-
-**응답 (완료 시)** `TrainStatusResponse`
-```
-job_id:         "550e8400-..."
-status:         "done"
-started_at:     "2025-06-01T12:00:00"
-finished_at:    "2025-06-01T12:03:42"
-samples:        512
-added_trees:    50
-new_model_path: "models/xgboost_ft_20250601_120342.json"
-error:          ""
-```
-
----
-
-### `RBAService.ListJobs`
-
-등록된 모든 재학습 작업 목록을 반환합니다.
-
-**요청** `ListJobsRequest` — 필드 없음
-
-**응답** `ListJobsResponse`
-```
-jobs: [
-  { job_id, status, started_at, finished_at },
-  ...
-]
-```
-
----
-
-### `RBAService.ReloadModel`
-
-서버 재시작 없이 활성 모델을 교체합니다.
-
-**요청** `ReloadRequest`
-```
-model_path: "models/xgboost_ft_20250601_120342.json"
-```
-
-**응답** `ReloadResponse`
-```
-status:       "reloaded"
-active_model: "models/xgboost_ft_20250601_120342.json"
-```
-
----
-
-## 학습 방식: Fine-tuning (Warm-Start)
-
-재학습은 XGBoost의 **warm-start** 방식을 사용합니다.
-
-```
-사전학습 모델 (n_estimators=100 트리, RBA 공개 데이터)
-        +
-실운용 신규 데이터 (날짜 범위 내 라벨링된 이벤트)
-        ↓
-fine-tune (n_estimators=50 트리 추가)
-        ↓
-최종 모델 (총 150트리, 일반화 + 실데이터 반영)
-```
-
-- 기존 사전학습 트리는 보존되고, 새 트리가 추가로 누적됩니다.
-- `fine_tune_trees`(10~500)로 추가할 트리 수를 조절합니다.
-- 최소 10건의 라벨링된 이벤트가 있어야 학습이 시작됩니다.
-
----
-
-## 서버 실행
-
-```bash
-# 의존성 설치
-pip install -r requirements.txt
-
-# proto 코드 생성 (최초 1회, proto 변경 시 재실행)
-python -m grpc_tools.protoc \
-  -I src/api \
-  --python_out=src/api \
-  --grpc_python_out=src/api \
-  src/api/rba_service.proto
-
-# 사전학습 (최초 1회)
-python main.py
-
-# gRPC 서버 실행
-python serve.py
-```
-
-환경 변수로 포트·모델 경로를 오버라이드할 수 있습니다.
-
-```bash
-GRPC_PORT=50051 MODEL_PATH=models/xgboost_ft_20250601.json python serve.py
-```
-
----
-
-## 주기적 재학습 권장 절차
-
-1. 운영자가 보안 이벤트를 확인한 뒤 `LabelEvent` RPC로 라벨 부여
-2. 월 1회 또는 라벨 이벤트가 일정 수 이상 누적되면 `TriggerTrain` RPC 호출
-3. `GetTrainStatus` RPC로 완료 확인
-4. `ReloadModel` RPC로 새 모델 즉시 적용
+- `main.py`, `models/`, `src/train/`: 이전 모델과 학습 코드
+- `TriggerTrain`, `GetTrainStatus`, `ListJobs`: 이전 모델을 재학습합니다. 만들어진 모델은 판정에 쓰이지 않습니다.
+- `ReloadModel`: 항상 `UNIMPLEMENTED` 오류를 돌려줍니다. 모델을 바꾸려면 새로 학습해 배포해야 합니다.
