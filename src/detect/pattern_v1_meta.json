@@ -1,0 +1,19 @@
+{
+  "features": [
+    "history",
+    "country_share",
+    "device_share",
+    "os_share",
+    "browser_share",
+    "type_share",
+    "ip_share",
+    "same_country_as_last",
+    "same_device_as_last",
+    "same_ip_as_last",
+    "countries_per_login",
+    "devices_per_login",
+    "ips_per_login",
+    "country_change_hours"
+  ],
+  "challenge_score": 43.55961608886719
+}
