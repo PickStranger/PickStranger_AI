@@ -8,6 +8,7 @@ from src.detect.user_pattern import BLOCK_SCORE, CHALLENGE_SCORE, score_login
 from src.store.event_store import EventStore
 
 PC = {"os_name": "Windows", "browser_name": "Chrome", "device_type": "desktop"}
+UNKNOWN = {"os_name": "unknown", "browser_name": "unknown", "device_type": "unknown"}
 PHONE = {"os_name": "iOS", "browser_name": "Safari", "device_type": "mobile"}
 
 
@@ -57,10 +58,17 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(self.check(login(), [], []), 0)
         self.check(login(country="US", device=PHONE, ts="2026-12-20T15:00:00Z"), [], HABIT[:2])
 
-    def test_unknown_values_are_not_signals(self):
-        unknown = {"os_name": "unknown", "browser_name": "unknown", "device_type": "unknown"}
-        self.check(login(country="unknown", device=unknown), [])
-        self.check(login(), [], [login(country="unknown", device=unknown)] * 10)
+    def test_unknown_country_is_not_a_signal(self):
+        self.check(login(country="unknown"), [])
+        self.check(login(), [], [login(country="unknown")] * 10)
+
+    def test_unknown_device_is_a_new_device(self):
+        # 안 그러면 공격자가 User-Agent를 알아볼 수 없게 바꿔 기기 검사를 피한다.
+        self.check(login(device=UNKNOWN), ["new_device"])
+        self.check(login(device=UNKNOWN, country="US"), ["new_country", "new_device"])
+
+    def test_usual_unknown_device_is_allowed(self):
+        self.check(login(device=UNKNOWN), [], [login(device=UNKNOWN)] * 10)
 
     def test_bad_timestamp(self):
         self.check(login("garbage"), [])

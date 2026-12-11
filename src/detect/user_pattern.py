@@ -24,10 +24,8 @@ def _country(event):
 
 def _device(event):
     # 버전은 업데이트 때마다 바뀌므로 제외한다.
-    os_name, browser = event.get("os_name"), event.get("browser_name")
-    if not os_name or not browser or "unknown" in (os_name, browser):
-        return None
-    return os_name, browser, event.get("device_type")
+    # User-Agent는 공격자가 정하므로, 알아볼 수 없는 기기(unknown)도 하나의 기기로 비교한다.
+    return tuple(event.get(f) or "unknown" for f in ("os_name", "browser_name", "device_type"))
 
 
 def _time(event):
