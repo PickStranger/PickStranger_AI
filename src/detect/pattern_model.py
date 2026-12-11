@@ -3,12 +3,11 @@ import json
 from pathlib import Path
 
 import numpy as np
-from xgboost import XGBClassifier
+import xgboost
 
 from src.detect.pattern_features import FEATURES, pattern_features
 from src.detect.user_pattern import BLOCK_SCORE, CHALLENGE_SCORE, MIN_HISTORY, score_login
 
-# models/는 서버에서 볼륨으로 덮이므로 새 파일이 보이지 않는다. 그래서 코드와 함께 둔다.
 MODEL_PATH = Path(__file__).with_name("pattern_v1.json")
 
 
@@ -18,7 +17,8 @@ class PatternModel:
         if meta["features"] != FEATURES:
             raise ValueError("모델을 학습한 특징과 코드의 특징이 다릅니다. eval/evaluate.py로 다시 학습하세요.")
         self.threshold = meta["challenge_score"]
-        self.model = XGBClassifier()
+        # XGBClassifier를 쓰면 서버에 scikit-learn까지 설치해야 한다.
+        self.model = xgboost.Booster()
         self.model.load_model(MODEL_PATH)
 
     def score(self, event: dict, history: list[dict]) -> tuple[float, list[str], float]:
@@ -27,7 +27,7 @@ class PatternModel:
         if len(history) < MIN_HISTORY:
             return float(rule), reasons, 0.0
 
-        raw = float(self.model.predict_proba(np.array([pattern_features(event, history)]))[0, 1]) * 100
+        raw = float(self.model.inplace_predict(np.array([pattern_features(event, history)]))[0]) * 100
         if rule >= BLOCK_SCORE:
             return float(rule), reasons, raw
         # 모델의 기준 점수가 CHALLENGE_SCORE가 되고, BLOCK_SCORE에는 닿지 않게 옮긴다.

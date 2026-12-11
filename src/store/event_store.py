@@ -1,6 +1,4 @@
 import sqlite3
-import pandas as pd
-from datetime import datetime, timedelta
 from pathlib import Path
 
 from src.detect.user_pattern import CHALLENGE_SCORE
@@ -35,10 +33,7 @@ class EventStore:
                     device_type         TEXT,
                     timezone            TEXT,
                     timezone_offset     INTEGER,
-                    webgl_hash          TEXT,
                     login_timestamp     TEXT,
-                    hour                INTEGER,
-                    day_of_week         INTEGER,
                     is_success          INTEGER DEFAULT 1,
                     is_attack           INTEGER,
                     is_account_takeover INTEGER,
@@ -60,8 +55,8 @@ class EventStore:
         cols = [
             "user_id", "ip", "country", "region", "city", "asn",
             "os_name", "os_version", "browser_name", "browser_version",
-            "device_type", "timezone", "timezone_offset", "webgl_hash",
-            "login_timestamp", "hour", "day_of_week", "is_success",
+            "device_type", "timezone", "timezone_offset",
+            "login_timestamp", "is_success",
             "is_attack", "is_account_takeover", "risk_score", "reasons",
         ]
         values = [event.get(c) for c in cols]
@@ -108,25 +103,6 @@ class EventStore:
                 "UPDATE login_events SET is_attack=?, is_account_takeover=? WHERE id=?",
                 (int(is_attack), int(is_account_takeover), event_id),
             )
-
-    def get_events_by_date_range(
-        self, start_date: str, end_date: str, labeled_only: bool = True
-    ) -> pd.DataFrame:
-        query = "SELECT * FROM login_events WHERE login_timestamp >= ? AND login_timestamp <= ?"
-        params: list = [start_date, end_date]
-        if labeled_only:
-            query += " AND is_attack IS NOT NULL"
-        with self._conn() as conn:
-            return pd.read_sql_query(query, conn, params=params)
-
-    def get_recent_events(self, days: int, labeled_only: bool = True) -> pd.DataFrame:
-        cutoff = (datetime.utcnow() - timedelta(days=days)).isoformat()
-        query = "SELECT * FROM login_events WHERE login_timestamp >= ?"
-        params: list = [cutoff]
-        if labeled_only:
-            query += " AND is_attack IS NOT NULL"
-        with self._conn() as conn:
-            return pd.read_sql_query(query, conn, params=params)
 
     def count_labeled(self) -> int:
         with self._conn() as conn:

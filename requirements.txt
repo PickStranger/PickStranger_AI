@@ -1,10 +1,4 @@
-pandas~=3.0.2
-scikit-learn~=1.8.0
-joblib
-numpy
-xgboost
-matplotlib
-seaborn
-grpcio>=1.64.0
-grpcio-tools>=1.64.0
-protobuf>=5.0.0
+# 개발과 테스트용. 모델을 다시 학습할 때 필요한 것은 eval/README.md 참고
+-r requirements-serve.txt
+grpcio-tools==1.86.0
+pytest

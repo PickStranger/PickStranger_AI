@@ -50,7 +50,7 @@ rev ── gRPC ListLogins ──▶ 사용자의 최근 로그인 10건과 점�
   - 국가가 바뀌었다면 몇 시간 만인지
   - 과거 로그인 수
 
-국가나 기기의 이름은 입력으로 쓰지 않습니다. 데이터셋의 값이 인위적으로 바뀌어 있고, 이름을 외운 모델은 사용자와 상관없이 특정 국가나 시각을 차단하게 됩니다. 이전 모델(`models/xgboost_v1.json`)이 이 문제로 판정에서 제외됐습니다.
+국가나 기기의 이름은 입력으로 쓰지 않습니다. 데이터셋의 값이 인위적으로 바뀌어 있고, 이름을 외운 모델은 사용자와 상관없이 특정 국가나 시각을 차단하게 됩니다. 처음에 쓰던 모델이 이 문제로 판정에서 제외됐습니다.
 
 모델의 기준 점수(`pattern_v1_meta.json`)는 응답에서 40점이 되도록 바꿔서 내보냅니다.
 
@@ -91,19 +91,7 @@ PickStranger_AI/
 │   │   ├── pattern_model.py     # 규칙과 모델을 합친 최종 점수
 │   │   ├── pattern_v1.json      # 학습한 모델
 │   │   └── pattern_v1_meta.json # 모델의 입력 목록과 기준 점수
-│   ├── store/event_store.py     # 로그인 기록 (SQLite, data/events.db)
-│   ├── prex/                    # 저장 형식 변환, 이전 모델의 전처리기
-│   └── train/                   # 이전 모델의 학습과 재학습
+│   └── store/event_store.py     # 로그인 기록 (SQLite, data/events.db)
 ├── eval/                        # 모델 학습과 성능 평가
-├── tests/
-├── main.py                      # 이전 모델 학습
-└── models/                      # 이전 모델
+└── tests/
 ```
-
-## 현재 쓰지 않는 기능
-
-이전 모델용으로 만든 기능이 코드에 남아 있습니다. 로그인 판정에는 영향이 없습니다.
-
-- `main.py`, `models/`, `src/train/`: 이전 모델과 학습 코드
-- `TriggerTrain`, `GetTrainStatus`, `ListJobs`: 이전 모델을 재학습합니다. 만들어진 모델은 판정에 쓰이지 않습니다.
-- `ReloadModel`: 항상 `UNIMPLEMENTED` 오류를 돌려줍니다. 모델을 바꾸려면 새로 학습해 배포해야 합니다.
