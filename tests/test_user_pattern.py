@@ -118,6 +118,13 @@ class StoreTest(unittest.TestCase):
         with sqlite3.connect(self.path) as c:
             self.assertEqual(c.execute("SELECT COUNT(*) FROM login_events").fetchone()[0], 2)
 
+    def test_uses_wal(self):
+        s = EventStore(self.path)
+        with s._conn() as c:
+            self.assertEqual(c.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            self.assertEqual(c.execute("PRAGMA synchronous").fetchone()[0], 1)  # NORMAL
+
 
 if __name__ == "__main__":
     unittest.main()
+
